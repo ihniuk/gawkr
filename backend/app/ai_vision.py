@@ -37,15 +37,33 @@ def _clean_vision_boilerplate(text: str) -> str:
     t = re.sub(r'^\[(?:safe|suspicious|threat)\]\s*[-:]*\s*', '', t, flags=re.IGNORECASE).strip()
     t = re.sub(r'\s*\[(?:safe|suspicious|threat)\]\.?$', '', t, flags=re.IGNORECASE).strip()
     
-    # Strip common leading AI vision preamble
+    # Strip common leading AI vision / photo-captioning preamble
     patterns = [
-        r'^(the\s+(image|photo|picture|surveillance\s+snapshot|screenshot|scene)\s+(is\s+a\s+[^.]+?\s+(that\s+depicts|depicting|showing)|shows|depicts|features|presents|appears\s+to\s+be|is)\s*:?\s*)',
-        r'^(this\s+(image|photo|picture|surveillance\s+snapshot)\s+(shows|depicts|features|is)\s*:?\s*)',
-        r'^(in\s+this\s+(image|photo|picture|frame|snapshot),\s*)',
-        r'^(it\s+(features|shows|depicts)\s+)'
+        r'^(this\s+is\s+(a|an)\s+(?:surveillance\s+|cctv\s+|security\s+)?(?:photograph|photo|image|picture|snapshot|still|frame|view)\s+(?:of|showing|depicting|capturing)\s*)',
+        r'^(a\s+(?:surveillance\s+|cctv\s+|security\s+)?(?:photograph|photo|image|picture|snapshot|still|frame|view)\s+(?:of|showing|depicting|capturing)\s*)',
+        r'^(the\s+(?:photograph|image|photo|picture|surveillance\s+snapshot|cctv\s+frame|screenshot|scene)\s+(?:is\s+a\s+[^.]+?\s+(?:that\s+depicts|depicting|showing)|shows|depicts|features|captures|presents|appears\s+to\s+be|is)\s*:?\s*)',
+        r'^(this\s+(?:photograph|image|photo|picture|surveillance\s+snapshot|cctv\s+frame|frame)\s+(?:shows|depicts|features|captures|is)\s*:?\s*)',
+        r'^(in\s+this\s+(?:photograph|image|photo|picture|frame|snapshot|cctv\s+feed),?\s*)',
+        r'^(it\s+(?:features|shows|depicts|captures)\s+)'
     ]
-    for p in patterns:
-        t = re.sub(p, '', t, flags=re.IGNORECASE).strip()
+    for _ in range(2):
+        for p in patterns:
+            t = re.sub(p, '', t, flags=re.IGNORECASE).strip()
+
+    # Normalize Americanisms to UK/Irish English
+    uk_replacements = [
+        (r'\bsidewalks?\b', lambda m: 'footpaths' if m.group(0).lower().endswith('s') else 'footpath'),
+        (r'\bpavements?\b', lambda m: 'footpaths' if m.group(0).lower().endswith('s') else 'footpath'),
+        (r'\b(?:trash|garbage)\s+cans?\b', lambda m: 'bins' if m.group(0).lower().endswith('s') else 'bin'),
+        (r'\bparking\s+lots?\b', lambda m: 'car parks' if m.group(0).lower().endswith('s') else 'car park'),
+        (r'\blicense\s+plates?\b', lambda m: 'number plates' if m.group(0).lower().endswith('s') else 'number plate'),
+        (r'\bbackyards?\b', lambda m: 'back gardens' if m.group(0).lower().endswith('s') else 'back garden'),
+        (r'\bfront\s+yards?\b', lambda m: 'front gardens' if m.group(0).lower().endswith('s') else 'front garden'),
+        (r'\bcolors?\b', lambda m: 'colours' if m.group(0).lower().endswith('s') else 'colour'),
+        (r'\bcolored\b', 'coloured'),
+    ]
+    for pattern, repl in uk_replacements:
+        t = re.sub(pattern, repl, t, flags=re.IGNORECASE)
     
     # Strip redundant absence and filler chatter
     t = re.sub(r'\s*there(\s+is|\'?s|\s+are)?\s+no\s+(indication|sign|signs|evidence)\s+of\s+any\s+[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
@@ -333,11 +351,11 @@ def analyze_snapshot_with_ai(
 
     b64_img = encode_image_base64(image_input)
     base_prompt = config.prompt_template or (
-        "You are the on-duty residential security analyst for this property. "
-        "Analyze this surveillance snapshot and provide a direct 1-2 sentence operational summary: "
-        "state who/what is active, where they are relative to the property landmarks, what they are doing "
-        "(arriving, departing, delivering, passing on the public road, loitering, or interacting with a vehicle/door), "
-        "and conclude with a threat assessment: [Safe], [Suspicious], or [Threat]."
+        "YOUR JOB: You are a live residential CCTV narrator monitoring a home in the UK/Ireland. "
+        "You are NOT captioning a photograph. Ignore static background scenery and narrate ONLY what is actively happening right now "
+        "in 1-2 direct present-tense sentences: who or what is moving, where they are relative to the property landmarks, "
+        "and what they are doing (arriving, departing, delivering, passing on the road, loitering, or interacting with a vehicle/door). "
+        "Conclude with a threat assessment: [Safe], [Suspicious], or [Threat]."
     )
 
     from datetime import datetime
@@ -405,9 +423,11 @@ def analyze_snapshot_with_ai(
             prompt_parts.append("\n".join(mem_lines))
 
     prompt_parts.append(
-        "\nSTYLE & BREVITY INSTRUCTIONS:\n"
+        "\nSTYLE, LANGUAGE & BREVITY INSTRUCTIONS:\n"
+        "- Speak like a live CCTV narrator reporting active movement right now — NEVER start with 'This is a photograph of', 'The image shows', 'A picture of', or mention cameras/photos.\n"
+        "- Ignore static background scenery (houses, hedges, sky, lighting, parked cars) and report ONLY the active event.\n"
+        "- Use British/Irish English ONLY (no Americanisms: use 'footpath' instead of sidewalk/pavement, 'garden' instead of yard, 'bin' instead of trash can, 'number plate' instead of license plate, 'boot'/'bonnet' instead of trunk/hood, 'colour' instead of color).\n"
         "- Be direct and concise: maximum 1 to 2 sentences (under 25 words).\n"
-        "- Do NOT include preamble like 'The image is a photo that depicts', 'This is a snapshot', or describe image quality.\n"
         "- Do NOT list things that are missing or absent (e.g. do not say 'no people or vehicles in motion')."
     )
 
