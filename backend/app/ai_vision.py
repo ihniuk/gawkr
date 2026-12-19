@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import time
 import re
 from pathlib import Path
@@ -31,6 +32,10 @@ def _clean_vision_boilerplate(text: str) -> str:
     if not text:
         return text
     t = text.strip()
+
+    # Strip leading or trailing bracketed verdict tags (threat level is already parsed separately)
+    t = re.sub(r'^\[(?:safe|suspicious|threat)\]\s*[-:]*\s*', '', t, flags=re.IGNORECASE).strip()
+    t = re.sub(r'\s*\[(?:safe|suspicious|threat)\]\.?$', '', t, flags=re.IGNORECASE).strip()
     
     # Strip common leading AI vision preamble
     patterns = [
@@ -43,9 +48,10 @@ def _clean_vision_boilerplate(text: str) -> str:
         t = re.sub(p, '', t, flags=re.IGNORECASE).strip()
     
     # Strip redundant absence and filler chatter
-    t = re.sub(r'\s*there(\s+is|\'?s)?\s+no\s+(indication|sign|evidence)\s+of\s+any\s+[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
+    t = re.sub(r'\s*there(\s+is|\'?s|\s+are)?\s+no\s+(indication|sign|signs|evidence)\s+of\s+any\s+[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
+    t = re.sub(r'\s*there(\s+is|\'?s|\s+are)?\s+no\s+(signs?\s+of\s+)?immediate\s+(danger|threat)[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
     t = re.sub(r'\s*the\s+(car|vehicle)\s+is\s+stationary[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
-    t = re.sub(r'\s*the\s+(street|scene|area)\s+appears\s+to\s+be\s+safe[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
+    t = re.sub(r'\s*the\s+(street|scene|area|setting)\s+appears\s+to\s+be\s+(safe|calm)[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
     t = re.sub(r'\s*and\s+(there\s+are\s+)?no\s+recognizable\s+(courier|delivery|known\s+entities)[^.]*\.?', '', t, flags=re.IGNORECASE).strip()
 
     # Clean trailing threat verdict redundancy if at end of sentence
@@ -77,6 +83,10 @@ def get_candidate_ollama_urls(config: Optional[AIVisionConfig] = None) -> List[s
     candidates.append("http://host.docker.internal:11434")
     # Docker Desktop for Windows WSL2 host gateway
     candidates.append("http://192.168.65.254:11434")
+    # Explicit host LAN fallback from environment (survives Docker Desktop virtual gateway drops)
+    env_fallback = os.environ.get("OLLAMA_HOST_FALLBACK", "").strip().rstrip("/")
+    if env_fallback:
+        candidates.append(env_fallback)
 
     # Read container default gateway from /proc/net/route if in Linux container
     try:
@@ -305,11 +315,14 @@ def analyze_snapshot_with_ai(
     last_description: Optional[str] = None,
     stationary_objects_note: Optional[str] = None,
     memory_config: Optional[Any] = None,
-    detected_objects: Optional[List[str]] = None
+    detected_objects: Optional[List[str]] = None,
+    camera_name: Optional[str] = None,
+    scene_brief: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Sends frame snapshot to configured AI Vision Provider (Gemini, OpenAI, Ollama, Custom).
-    Applies anti-repetition rules so stationary parked vehicles (e.g. project cars) are not repeated.
+    Applies per-camera scene briefs, operational context, and anti-repetition rules so
+    stationary parked vehicles (e.g. project cars) are not repeated.
     Returns: {"description": str, "threat_level": "Safe" | "Suspicious" | "Threat"}
     """
     if not config.enabled or not config.api_key and config.provider != 'ollama':
@@ -320,12 +333,36 @@ def analyze_snapshot_with_ai(
 
     b64_img = encode_image_base64(image_input)
     base_prompt = config.prompt_template or (
-        "Analyze this surveillance security snapshot. Provide a concise 1-2 sentence description "
-        "of what the person, vehicle, or subject is doing. Note clothing color, vehicle make/color, "
-        "and conclude with threat assessment: [Safe], [Suspicious], or [Threat]."
+        "You are the on-duty residential security analyst for this property. "
+        "Analyze this surveillance snapshot and provide a direct 1-2 sentence operational summary: "
+        "state who/what is active, where they are relative to the property landmarks, what they are doing "
+        "(arriving, departing, delivering, passing on the public road, loitering, or interacting with a vehicle/door), "
+        "and conclude with a threat assessment: [Safe], [Suspicious], or [Threat]."
     )
 
-    prompt_parts = [base_prompt, "\nANTI-REPETITION & STATIONARY VEHICLE RULES:"]
+    from datetime import datetime
+    now_dt = datetime.now()
+    hour = now_dt.hour
+    time_period = "Night" if (hour >= 22 or hour < 6) else ("Evening" if hour >= 18 else ("Morning" if hour < 12 else "Daytime"))
+    cam_label = camera_name or "Unknown Camera"
+
+    prompt_parts = [
+        base_prompt,
+        f"\nOPERATIONAL CONTEXT:\n- Camera: {cam_label}\n- Local Time: {now_dt.strftime('%H:%M')} ({time_period})"
+    ]
+    if detected_objects:
+        unique_objs = ", ".join(list(dict.fromkeys(str(o) for o in detected_objects if o))[:5])
+        if unique_objs:
+            prompt_parts.append(f"- Neural Detector Triggers: {unique_objs}")
+
+    if scene_brief and scene_brief.strip():
+        prompt_parts.append(
+            f"\nCAMERA SURROUNDINGS & SCENE BRIEF ({cam_label}):\n"
+            f"{scene_brief.strip()}\n"
+            "- Use these exact landmarks and property boundaries when describing activity (e.g., distinguish public road traffic from private driveway/front door entry)."
+        )
+
+    prompt_parts.append("\nANTI-REPETITION & STATIONARY VEHICLE RULES:")
     prompt_parts.append(
         "- DO NOT describe or repeat mention of stationary/parked resident or project cars (e.g. red Cooper S or parked cars in driveway) that are parked and unchanged from previous notifications."
     )
@@ -468,8 +505,9 @@ def analyze_snapshot_with_ai(
                 "prompt": prompt,
                 "images": [b64_img],
                 "stream": False,
+                "keep_alive": "30m",
                 "options": {
-                    "num_predict": 75,
+                    "num_predict": 80,
                     "temperature": 0.2
                 }
             }
@@ -500,6 +538,10 @@ def analyze_snapshot_with_ai(
                 }
             data = resp.json()
             text = data.get("response", "").strip()
+            if not text:
+                logger.warning(f"Ollama ({active_model}) returned an empty response. Falling back to local detector summary.", component="ai_vision")
+                fallback = _generate_fallback_description(detected_objects, stationary_objects_note)
+                return {"description": fallback, "threat_level": "Safe", "degraded": True, "error_detail": "Empty model response"}
             threat = _parse_threat_level(text)
             text = _clean_vision_boilerplate(text)
             return {"description": text, "threat_level": threat, "degraded": False}

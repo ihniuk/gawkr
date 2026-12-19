@@ -62,6 +62,7 @@ class CameraStreamWorker:
         # Stationary Vehicle & Motion Tracking
         self.tracked_vehicles: List[Dict[str, Any]] = []
         self.last_ai_description: Optional[str] = None
+        self.worker_start_time: float = time.time()
 
         # Time-Lapse Session State
         self.timelapse_lock = threading.Lock()
@@ -90,6 +91,7 @@ class CameraStreamWorker:
     def start(self):
         if not self.is_running:
             self.is_running = True
+            self.worker_start_time = time.time()
             if not self.camera.is_simulation:
                 self.capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
                 self.capture_thread.start()
@@ -157,22 +159,40 @@ class CameraStreamWorker:
         frame[::4, :, :] = (frame[::4, :, :] * 0.94).astype(np.uint8)
         return frame
 
+    @staticmethod
+    def _box_iou(box_a: List[float], box_b: List[float]) -> float:
+        """Computes Intersection over Union (IoU) between two [ymin, xmin, ymax, xmax] boxes."""
+        ay1, ax1, ay2, ax2 = box_a
+        by1, bx1, by2, bx2 = box_b
+        iy1, ix1 = max(ay1, by1), max(ax1, bx1)
+        iy2, ix2 = min(ay2, by2), min(ax2, bx2)
+        inter_h = max(0.0, iy2 - iy1)
+        inter_w = max(0.0, ix2 - ix1)
+        inter = inter_h * inter_w
+        if inter <= 0.0:
+            return 0.0
+        area_a = max(0.0, ay2 - ay1) * max(0.0, ax2 - ax1)
+        area_b = max(0.0, by2 - by1) * max(0.0, bx2 - bx1)
+        union = area_a + area_b - inter
+        return inter / union if union > 0.0 else 0.0
+
     def _evaluate_vehicle_motion(self, detections: List[Any], current_time: float) -> List[Any]:
         """
-        Tracks vehicle and stationary object spatial positions over time to prevent repetitive alerts for parked / stationary objects.
-        Marks objects as is_stationary=True / has_moved=False if their position has not moved since the last alert.
-        Marks objects as has_moved=True if their displacement exceeds threshold (actively in motion).
+        Tracks vehicle and stationary object spatial positions over time using both IoU overlap and centroid distance
+        to prevent repetitive false alerts from parked vehicles under IR glare or passing-shadow box jitter.
         """
         TRACKED_STATIC_LABELS = {"car", "truck", "motorcycle", "bus", "bicycle"}
+        in_startup_warmup = (current_time - getattr(self, "worker_start_time", current_time)) < 8.0
         processed = []
         
         for det in detections:
             ymin, xmin, ymax, xmax = det.box
             cx = (xmin + xmax) / 2.0
             cy = (ymin + ymax) / 2.0
+            is_vehicle_label = det.label in TRACKED_STATIC_LABELS
             
             # Allow tracking for vehicles, bicycles, and static candidate detections (e.g. low-confidence person)
-            should_track = (det.label in TRACKED_STATIC_LABELS) or (det.label == "person" and det.confidence < 0.65)
+            should_track = is_vehicle_label or (det.label == "person" and det.confidence < 0.65)
             if not should_track:
                 # Dynamic non-vehicle subjects with strong confidence are active
                 det.is_stationary = False
@@ -180,43 +200,56 @@ class CameraStreamWorker:
                 processed.append(det)
                 continue
                 
-            # Match against tracked objects
+            # Match against tracked objects using IoU overlap first, then centroid proximity
             best_match = None
-            min_dist = 999.0
+            best_score = -1.0
             
             for tracked in self.tracked_vehicles:
+                t_is_vehicle = tracked.get("label") in TRACKED_STATIC_LABELS
+                if t_is_vehicle != is_vehicle_label:
+                    continue
+                t_anchor = tracked.get("anchor_box") or tracked.get("box")
+                iou = self._box_iou(det.box, t_anchor) if t_anchor else 0.0
                 tcx, tcy = tracked["centroid"]
                 dist = math.hypot(cx - tcx, cy - tcy)
-                if dist < min_dist:
-                    min_dist = dist
-                    best_match = tracked
+                if iou >= 0.40 or dist < 0.09:
+                    score = iou + max(0.0, 0.25 - dist)
+                    if score > best_score:
+                        best_score = score
+                        best_match = tracked
                     
-            if best_match and min_dist < 0.08:
-                # Same object in virtually identical position
+            if best_match is not None:
+                # Same object matched to existing tracked vehicle/static target
                 best_match["last_seen"] = current_time
                 best_match["centroid"] = (cx, cy)
-                best_match["box"] = det.box
+                best_match["box"] = list(det.box)
                 best_match["still_frames"] = best_match.get("still_frames", 0) + 1
                 
-                # Check displacement from the position it held at the last notification
+                # Compare against anchored parked position so IR/shadow edge jitter doesn't cause drift
+                anchor_box = best_match.get("anchor_box") or best_match.get("box")
+                iou_anchor = self._box_iou(det.box, anchor_box) if anchor_box else 0.0
                 last_alert_cx, last_alert_cy = best_match.get("last_alert_pos", (cx, cy))
                 alert_displacement = math.hypot(cx - last_alert_cx, cy - last_alert_cy)
                 
-                if alert_displacement >= 0.10:
-                    # Object has moved significantly since last alert!
+                # Require BOTH low overlap with parked anchor AND real spatial displacement to declare motion
+                if iou_anchor < 0.50 and alert_displacement >= 0.12:
                     det.is_stationary = False
                     det.has_moved = True
                 else:
-                    # Object has remained stationary in same spot
                     det.is_stationary = True
                     det.has_moved = False
             else:
-                # Newly detected object or relocated to new area
-                det.is_stationary = False
-                det.has_moved = True
+                # Newly detected object: silently baseline already-parked vehicles during startup warmup
+                if is_vehicle_label and in_startup_warmup:
+                    det.is_stationary = True
+                    det.has_moved = False
+                else:
+                    det.is_stationary = False
+                    det.has_moved = True
                 self.tracked_vehicles.append({
                     "centroid": (cx, cy),
-                    "box": det.box,
+                    "box": list(det.box),
+                    "anchor_box": list(det.box),
                     "label": det.label,
                     "first_seen": current_time,
                     "last_seen": current_time,
@@ -226,10 +259,11 @@ class CameraStreamWorker:
                 
             processed.append(det)
             
-        # Clean up stale tracked objects not seen in > 10 minutes
+        # Keep parked vehicles remembered for 4 hours (survives night IR flicker/confidence dips);
+        # prune non-vehicle static candidates after 10 minutes.
         self.tracked_vehicles = [
             v for v in self.tracked_vehicles 
-            if (current_time - v.get("last_seen", current_time)) < 600.0
+            if (current_time - v.get("last_seen", current_time)) < (14400.0 if v.get("label") in TRACKED_STATIC_LABELS else 600.0)
         ]
         
         return processed
@@ -253,7 +287,9 @@ class CameraStreamWorker:
                             last_description=self.last_ai_description,
                             stationary_objects_note=stationary_note,
                             memory_config=sys_settings.ai_memory,
-                            detected_objects=detected_labels
+                            detected_objects=detected_labels,
+                            camera_name=self.camera.name,
+                            scene_brief=getattr(self.camera.settings, "scene_brief", "")
                         )
                         evt.ai_description = ai_res.get("description")
                         evt.threat_level = ai_res.get("threat_level", "Safe")
@@ -271,8 +307,9 @@ class CameraStreamWorker:
             if sys_settings.ai_vision.enabled:
                 vision_thread = threading.Thread(target=_run_ai_vision, daemon=True)
                 vision_thread.start()
-                # Wait up to 4.5 seconds for quick LLM description so Telegram includes it
-                vision_thread.join(timeout=4.5)
+                # Wait up to 15 seconds so local Ollama (including cold VRAM load ~4.7s) completes
+                # before false-alarm suppression and MQTT/notification dispatch
+                vision_thread.join(timeout=15.0)
 
             # False Alarm Suppression:
             # If AI Vision analyzed the snapshot and explicitly confirmed that no people or dynamic activity are present
@@ -285,7 +322,8 @@ class CameraStreamWorker:
                 "vacant", "blissfully vacant", "delightfully empty", "completely empty",
                 "abandoned by humanity", "deserted", "unoccupied", "no persons",
                 "no human", "no pedestrians", "no one is visible", "no visible person",
-                "scene is empty", "driveway is empty", "area is empty", "quiet with no activity"
+                "scene is empty", "driveway is empty", "area is empty", "quiet with no activity",
+                "no visible activity", "no visible movement", "no signs of activity", "no movement in the scene"
             ]
             is_confirmed_false_alarm = (evt.threat_level == "Safe") and any(k in desc_lower for k in false_alarm_keywords)
             if is_confirmed_false_alarm:
@@ -790,12 +828,23 @@ class CameraStreamWorker:
                 continue
                 
             effective_threshold = getattr(self.camera.settings, 'confidence_threshold', 0.50)
+            class_thresholds = {}
             if getattr(self.camera.settings, 'use_global_threshold', True):
                 try:
                     from app.storage import get_system_settings
                     sys_settings = get_system_settings()
-                    if hasattr(sys_settings, 'detection') and hasattr(sys_settings.detection, 'global_confidence_threshold'):
-                        effective_threshold = sys_settings.detection.global_confidence_threshold
+                    det_cfg = getattr(sys_settings, 'detection', None)
+                    if det_cfg:
+                        if hasattr(det_cfg, 'global_confidence_threshold'):
+                            effective_threshold = det_cfg.global_confidence_threshold
+                        if hasattr(det_cfg, 'person_min_confidence'):
+                            class_thresholds['person'] = det_cfg.person_min_confidence
+                        if hasattr(det_cfg, 'vehicle_min_confidence'):
+                            for vc in ('car', 'truck', 'bus', 'motorcycle'):
+                                class_thresholds[vc] = det_cfg.vehicle_min_confidence
+                        if hasattr(det_cfg, 'animal_min_confidence'):
+                            for ac in ('dog', 'cat'):
+                                class_thresholds[ac] = det_cfg.animal_min_confidence
                 except Exception:
                     pass
 
@@ -810,13 +859,14 @@ class CameraStreamWorker:
                 ai_input,
                 self.camera.settings,
                 is_simulation=self.camera.is_simulation,
-                effective_threshold=effective_threshold
+                effective_threshold=effective_threshold,
+                class_thresholds=class_thresholds
             )
             self.ai_latency_ms = lat_ms
             
             alert_detections = [
                 d for d in detections
-                if d.confidence >= effective_threshold
+                if d.confidence >= class_thresholds.get(d.label, effective_threshold)
             ]
 
             evaluated_detections = self._evaluate_vehicle_motion(alert_detections, loop_start)
@@ -863,8 +913,11 @@ class CameraStreamWorker:
                     dcy = (d.box[0] + d.box[2]) / 2.0
                     for tracked in self.tracked_vehicles:
                         tcx, tcy = tracked["centroid"]
-                        if math.hypot(dcx - tcx, dcy - tcy) < 0.10:
+                        t_box = tracked.get("anchor_box") or tracked.get("box")
+                        iou = self._box_iou(d.box, t_box) if t_box else 0.0
+                        if iou >= 0.40 or math.hypot(dcx - tcx, dcy - tcy) < 0.12:
                             tracked["last_alert_pos"] = (dcx, dcy)
+                            tracked["anchor_box"] = list(d.box)
                 
                 event_id = str(uuid.uuid4())[:8]
                 snap_url = save_snapshot_image(self.camera.id, frame, event_id)

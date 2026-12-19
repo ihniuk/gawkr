@@ -44,6 +44,7 @@ export default function CameraSettingsModal({ camera, onClose, onSaveSuccess }) 
   const [enabledClasses, setEnabledClasses] = useState(
     camera.settings?.enabled_classes || ['person', 'car', 'motorcycle', 'dog', 'cat']
   );
+  const [sceneBrief, setSceneBrief] = useState(camera.settings?.scene_brief || '');
 
   // Hardware Acceleration & Codec Settings
   const [hwAccelBackend, setHwAccelBackend] = useState(camera.settings?.hw_accel_backend || 'auto');
@@ -149,6 +150,7 @@ export default function CameraSettingsModal({ camera, onClose, onSaveSuccess }) 
           post_roll_seconds: Number(postRollSeconds),
           extend_while_active: Boolean(extendWhileActive),
           enabled_classes: enabledClasses,
+          scene_brief: sceneBrief,
           zones: zones,
           hw_accel_backend: hwAccelBackend,
           video_encoder: hwAccelBackend === 'cpu' ? 'libx264' : (hwAccelBackend === 'nvdec' ? 'h264_nvenc' : (hwAccelBackend === 'qsv' ? 'h264_qsv' : 'auto')),
@@ -859,6 +861,29 @@ export default function CameraSettingsModal({ camera, onClose, onSaveSuccess }) 
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div style={{
+              marginTop: '4px',
+              padding: '12px 14px',
+              borderRadius: '10px',
+              background: 'rgba(168, 85, 247, 0.06)',
+              border: '1px solid rgba(168, 85, 247, 0.2)'
+            }}>
+              <label style={{ fontSize: '0.78rem', fontWeight: 700, color: '#e9d5ff', display: 'block', marginBottom: '4px' }}>
+                AI Scene Brief &amp; Surroundings Context
+              </label>
+              <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: '8px', lineHeight: 1.4 }}>
+                Describe the camera's layout, landmarks, property borders, and any static items (e.g. parked project cars, public road vs. private driveway) so AI Vision gives accurate, context-aware alerts.
+              </p>
+              <textarea
+                className="glass-input"
+                rows={4}
+                value={sceneBrief}
+                onChange={(e) => setSceneBrief(e.target.value)}
+                placeholder="e.g. Road to right of frame. Property border between white pillars. Driveway is black tarmac at top/left. Front door is on the left..."
+                style={{ width: '100%', resize: 'vertical', fontSize: '0.78rem', lineHeight: 1.45 }}
+              />
             </div>
           </div>
         )}

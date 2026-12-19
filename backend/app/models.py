@@ -94,6 +94,7 @@ class CameraSettings(BaseModel):
     timelapse_interval_seconds: float = 10.0  # Basic time-lapse capture interval
     timelapse_output_fps: int = 30            # Basic time-lapse playback speed
     timelapse_duration_minutes: int = 0       # 0 = manual stop
+    scene_brief: str = ""                     # Per-camera physical layout & AI Vision surroundings context
 
 class CameraCreate(BaseModel):
     name: str
