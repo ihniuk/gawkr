@@ -24,7 +24,25 @@ export default function App() {
   const [events, setEvents] = useState([]);
   const [drawerAlerts, setDrawerAlerts] = useState([]);
   const [layout, setLayout] = useState('auto');
+  const [focusedCameraId, setFocusedCameraId] = useState(null);
+  const [showVignette, setShowVignette] = useState(() => {
+    const saved = localStorage.getItem('gawkr_show_vignette');
+    return saved === null ? true : saved === 'true';
+  });
   const [currentTab, setCurrentTab] = useState('live'); // 'live' or 'clips'
+
+  const handleToggleVignette = () => {
+    setShowVignette(prev => {
+      const next = !prev;
+      localStorage.setItem('gawkr_show_vignette', String(next));
+      return next;
+    });
+  };
+
+  const handleLayoutChange = (newLayout) => {
+    setLayout(newLayout);
+    setFocusedCameraId(null);
+  };
   
   // Modals & Drawers state
   const [controlPanelTab, setControlPanelTab] = useState('cameras');
@@ -610,7 +628,9 @@ export default function App() {
       <Navbar
         user={user}
         layout={layout}
-        setLayout={setLayout}
+        setLayout={handleLayoutChange}
+        showVignette={showVignette}
+        onToggleVignette={handleToggleVignette}
         currentTab={currentTab}
         setCurrentTab={handleTabChange}
         alertCount={drawerAlerts.length}
@@ -630,6 +650,9 @@ export default function App() {
             cameras={cameras}
             telemetryMap={telemetryMap}
             layout={layout}
+            focusedCameraId={focusedCameraId}
+            onFocusCamera={setFocusedCameraId}
+            showVignette={showVignette}
             isAdmin={isAdmin}
             onContextMenu={handleOpenContextMenu}
             onTakeSnapshot={handleTakeSnapshot}

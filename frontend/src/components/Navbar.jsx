@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Shield, Radio, Bell, LayoutGrid, Grid, Square, 
-  User, LogOut, Lock, Video, Sparkles, Film, Sliders, Smartphone
+  User, LogOut, Lock, Video, Sparkles, Film, Sliders, Smartphone, Sun
 } from 'lucide-react';
 
 export default function Navbar({
   user,
   layout,
   setLayout,
+  showVignette = true,
+  onToggleVignette,
   currentTab,
   setCurrentTab,
   alertCount,
@@ -206,6 +208,23 @@ export default function Navbar({
               >
                 <LayoutGrid size={13} />
               </button>
+              {onToggleVignette && (
+                <button
+                  className="btn-glass"
+                  style={{
+                    padding: '5px 8px',
+                    border: 'none',
+                    borderLeft: '1px solid rgba(255,255,255,0.08)',
+                    borderRadius: 0,
+                    background: !showVignette ? 'rgba(6, 182, 212, 0.2)' : 'transparent',
+                    color: !showVignette ? 'var(--accent-cyan)' : 'var(--text-muted)'
+                  }}
+                  onClick={onToggleVignette}
+                  title={showVignette ? 'Remove Preview Vignette' : 'Restore Preview Vignette'}
+                >
+                  <Sun size={13} />
+                </button>
+              )}
             </div>
           )}
 

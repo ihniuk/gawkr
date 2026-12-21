@@ -9,6 +9,8 @@ export default function CameraTile({
   camera,
   telemetry,
   isAdmin,
+  showVignette = true,
+  onSelectSingleView,
   onContextMenu,
   onTakeSnapshot,
   onOpenTelemetry,
@@ -112,8 +114,12 @@ export default function CameraTile({
           : '0 4px 20px rgba(0,0,0,0.5)',
         border: isHovered ? '1px solid rgba(6, 182, 212, 0.4)' : '1px solid rgba(255, 255, 255, 0.08)',
         transition: 'all 0.2s ease',
-        cursor: 'default',
+        cursor: onSelectSingleView ? 'pointer' : 'default',
         touchAction: 'manipulation'
+      }}
+      title={onSelectSingleView ? `Click to open ${camera.name} in single camera view` : undefined}
+      onClick={() => {
+        if (onSelectSingleView) onSelectSingleView();
       }}
       onContextMenu={handleContextMenu}
       onTouchStart={handleTouchStart}
@@ -157,7 +163,7 @@ export default function CameraTile({
         left: 0,
         right: 0,
         padding: isMobile ? '6px 10px' : '10px 12px',
-        background: 'linear-gradient(to bottom, rgba(7, 10, 18, 0.88) 0%, transparent 100%)',
+        background: showVignette ? 'linear-gradient(to bottom, rgba(7, 10, 18, 0.88) 0%, transparent 100%)' : 'transparent',
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
@@ -206,6 +212,7 @@ export default function CameraTile({
             style={{ padding: '4px 6px', borderRadius: '6px', marginLeft: '2px' }}
             title="Camera Options"
             onClick={(e) => {
+              e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
               onContextMenu(rect.left, rect.bottom + 6, camera);
             }}
@@ -222,7 +229,7 @@ export default function CameraTile({
         left: 0,
         right: 0,
         padding: isMobile ? '6px 10px' : '8px 12px',
-        background: 'linear-gradient(to top, rgba(7, 10, 18, 0.92) 0%, transparent 100%)',
+        background: showVignette ? 'linear-gradient(to top, rgba(7, 10, 18, 0.92) 0%, transparent 100%)' : 'transparent',
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center'
@@ -244,7 +251,7 @@ export default function CameraTile({
             className="btn-glass" 
             style={{ padding: '4px 7px', fontSize: '0.7rem' }}
             title="Take Snapshot"
-            onClick={() => onTakeSnapshot(camera)}
+            onClick={(e) => { e.stopPropagation(); onTakeSnapshot(camera); }}
           >
             <Camera size={13} />
           </button>
@@ -254,7 +261,7 @@ export default function CameraTile({
                 className="btn-glass" 
                 style={{ padding: '4px 7px', fontSize: '0.7rem' }}
                 title="Configure Zones"
-                onClick={() => onOpenZones(camera)}
+                onClick={(e) => { e.stopPropagation(); onOpenZones(camera); }}
               >
                 <Layers size={13} />
               </button>
@@ -262,7 +269,7 @@ export default function CameraTile({
                 className="btn-glass" 
                 style={{ padding: '4px 7px', fontSize: '0.7rem' }}
                 title="Stream Diagnostics"
-                onClick={() => onOpenTelemetry(camera)}
+                onClick={(e) => { e.stopPropagation(); onOpenTelemetry(camera); }}
               >
                 <Activity size={13} />
               </button>
@@ -272,7 +279,7 @@ export default function CameraTile({
             className="btn-glass" 
             style={{ padding: '4px 7px', fontSize: '0.7rem' }}
             title="Fullscreen"
-            onClick={toggleFullscreen}
+            onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
           >
             <Maximize2 size={13} />
           </button>

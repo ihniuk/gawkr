@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import CameraTile from './CameraTile';
-import { Radio, Plus, Video } from 'lucide-react';
+import { Radio, Plus, Video, ArrowLeft } from 'lucide-react';
 
 export default function CameraGrid({
   cameras,
   telemetryMap,
   layout,
+  focusedCameraId,
+  onFocusCamera,
+  showVignette = true,
   isAdmin,
   onContextMenu,
   onTakeSnapshot,
@@ -59,6 +62,10 @@ export default function CameraGrid({
     );
   }
 
+  const focusedCamera = focusedCameraId ? cameras.find(c => c.id === focusedCameraId) : null;
+  const visibleCameras = focusedCamera ? [focusedCamera] : cameras;
+  const isMultiView = !focusedCamera && layout !== '1x1' && cameras.length > 1;
+
   // Determine grid template columns based on layout choice and mobile screen
   let gridStyle = {
     display: 'grid',
@@ -70,7 +77,7 @@ export default function CameraGrid({
     alignSelf: 'start'
   };
 
-  if (isMobile || layout === '1x1') {
+  if (focusedCamera || isMobile || layout === '1x1') {
     gridStyle.gridTemplateColumns = '1fr';
   } else if (layout === '2x2') {
     gridStyle.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
@@ -82,20 +89,43 @@ export default function CameraGrid({
   }
 
   return (
-    <div style={gridStyle}>
-      {cameras.map((camera) => (
-        <CameraTile
-          key={camera.id}
-          camera={camera}
-          telemetry={telemetryMap[camera.id]}
-          isAdmin={isAdmin}
-          onContextMenu={onContextMenu}
-          onTakeSnapshot={onTakeSnapshot}
-          onOpenTelemetry={onOpenTelemetry}
-          onOpenZones={onOpenZones}
-          onOpenAiSettings={onOpenAiSettings}
-        />
-      ))}
+    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignSelf: 'start' }}>
+      {focusedCamera && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: isMobile ? '8px 10px 0 10px' : '10px 16px 0 16px'
+        }}>
+          <button
+            className="btn-glass"
+            onClick={() => onFocusCamera && onFocusCamera(null)}
+            style={{ fontSize: '0.78rem', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--accent-cyan)' }}
+          >
+            <ArrowLeft size={14} /> Back to Multi-View
+          </button>
+          <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            Single Camera View • <strong style={{ color: '#fff' }}>{focusedCamera.name}</strong>
+          </span>
+        </div>
+      )}
+      <div style={gridStyle}>
+        {visibleCameras.map((camera) => (
+          <CameraTile
+            key={camera.id}
+            camera={camera}
+            telemetry={telemetryMap[camera.id]}
+            isAdmin={isAdmin}
+            showVignette={showVignette}
+            onSelectSingleView={isMultiView && onFocusCamera ? () => onFocusCamera(camera.id) : null}
+            onContextMenu={onContextMenu}
+            onTakeSnapshot={onTakeSnapshot}
+            onOpenTelemetry={onOpenTelemetry}
+            onOpenZones={onOpenZones}
+            onOpenAiSettings={onOpenAiSettings}
+          />
+        ))}
+      </div>
     </div>
   );
 }
