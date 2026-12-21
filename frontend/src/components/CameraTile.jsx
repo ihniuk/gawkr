@@ -22,6 +22,7 @@ export default function CameraTile({
   const [isHovered, setIsHovered] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const containerRef = useRef(null);
+  const imgRef = useRef(null);
   const touchTimerRef = useRef(null);
   const retryTimeoutRef = useRef(null);
 
@@ -31,6 +32,10 @@ export default function CameraTile({
     return () => {
       window.removeEventListener('resize', handleResize);
       if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+      // Immediately release MJPEG HTTP/1.1 socket on unmount so browser connection pool never stalls
+      if (imgRef.current) {
+        imgRef.current.src = '';
+      }
     };
   }, []);
 
@@ -131,6 +136,7 @@ export default function CameraTile({
       {/* Video Feed */}
       {streamUrl && !streamError ? (
         <img 
+          ref={imgRef}
           src={streamUrl} 
           alt={camera.name}
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
