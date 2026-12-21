@@ -39,16 +39,32 @@ def _clean_vision_boilerplate(text: str) -> str:
     
     # Strip common leading AI vision / photo-captioning preamble
     patterns = [
-        r'^(this\s+is\s+(a|an)\s+(?:surveillance\s+|cctv\s+|security\s+)?(?:photograph|photo|image|picture|snapshot|still|frame|view)\s+(?:of|showing|depicting|capturing)\s*)',
-        r'^(a\s+(?:surveillance\s+|cctv\s+|security\s+)?(?:photograph|photo|image|picture|snapshot|still|frame|view)\s+(?:of|showing|depicting|capturing)\s*)',
-        r'^(the\s+(?:photograph|image|photo|picture|surveillance\s+snapshot|cctv\s+frame|screenshot|scene)\s+(?:is\s+a\s+[^.]+?\s+(?:that\s+depicts|depicting|showing)|shows|depicts|features|captures|presents|appears\s+to\s+be|is)\s*:?\s*)',
-        r'^(this\s+(?:photograph|image|photo|picture|surveillance\s+snapshot|cctv\s+frame|frame)\s+(?:shows|depicts|features|captures|is)\s*:?\s*)',
-        r'^(in\s+this\s+(?:photograph|image|photo|picture|frame|snapshot|cctv\s+feed),?\s*)',
+        r'^(this\s+is\s+(a|an)\s+(?:(?:surveillance|cctv|security)\s+)*(?:photograph|photo|image|picture|snapshot|still|frame|view)\s+(?:of|showing|depicting|capturing)\s*)',
+        r'^(a\s+(?:(?:surveillance|cctv|security)\s+)*(?:photograph|photo|image|picture|snapshot|still|frame|view)\s+(?:of|showing|depicting|capturing)\s*)',
+        r'^(the\s+(?:(?:surveillance|cctv|security)\s+)*(?:photograph|image|photo|picture|snapshot|frame|screenshot|scene)\s+(?:is\s+a\s+[^.]+?\s+(?:that\s+depicts|depicting|showing)|shows|depicts|features|captures|presents|appears\s+to\s+be|is)\s*:?\s*)',
+        r'^(this\s+(?:(?:surveillance|cctv|security)\s+)*(?:photograph|image|photo|picture|snapshot|frame)\s+(?:shows|depicts|features|captures|is)\s*:?\s*)',
+        r'^(in\s+(?:this|the)\s+(?:photograph|image|photo|picture|frame|snapshot|cctv\s+feed),?\s*)',
         r'^(it\s+(?:features|shows|depicts|captures)\s+)'
     ]
     for _ in range(2):
         for p in patterns:
             t = re.sub(p, '', t, flags=re.IGNORECASE).strip()
+
+    # If there are multiple sentences and a trailing/leading sentence only states a parked car, strip that filler sentence
+    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', t) if s.strip()]
+    if len(sentences) > 1:
+        kept = []
+        for s in sentences:
+            sl = s.lower()
+            is_parked_filler = (
+                "parked" in sl
+                and any(v in sl for v in ("car", "suv", "van", "vehicle"))
+                and not any(d in sl for d in ("person", "man", "woman", "people", "walking", "standing", "opening", "touching", "dog", "cat", "moving", "driving"))
+            )
+            if not is_parked_filler:
+                kept.append(s)
+        if kept:
+            t = " ".join(kept)
 
     # Normalize Americanisms to UK/Irish English
     uk_replacements = [
@@ -380,6 +396,12 @@ def analyze_snapshot_with_ai(
             "- Use these exact landmarks and property boundaries when describing activity (e.g., distinguish public road traffic from private driveway/front door entry)."
         )
 
+    if time_period == "Night":
+        prompt_parts.append(
+            "\nNIGHT-TIME SECURITY RULE (22:00 - 06:00):\n"
+            "- Any person on the private driveway, front door, patio, or back garden during night hours MUST be rated [Suspicious] (or [Threat] if tampering/trying doors)."
+        )
+
     prompt_parts.append("\nANTI-REPETITION & STATIONARY VEHICLE RULES:")
     prompt_parts.append(
         "- DO NOT describe or repeat mention of stationary/parked resident or project cars (e.g. red Cooper S or parked cars in driveway) that are parked and unchanged from previous notifications."
@@ -610,6 +632,15 @@ def _parse_threat_level(text: str) -> str:
         return "Threat"
     if "suspicious" in lower or "caution" in lower or "loitering" in lower or "prowling" in lower or "lurking" in lower:
         return "Suspicious"
+
+    # 4. Night-time escalation (22:00 - 06:00): person on private property should not be dismissed as Safe
+    from datetime import datetime
+    hour = datetime.now().hour
+    if hour >= 22 or hour < 6:
+        has_person = any(w in lower for w in ("person", "man ", "woman ", "someone", "individual", "figure"))
+        on_property = any(w in lower for w in ("driveway", "garden", "patio", "porch", "front door", "garage", "pillar"))
+        if has_person and on_property:
+            return "Suspicious"
 
     # Default to Safe if model concludes Safe or no negative indicators found
     return "Safe"

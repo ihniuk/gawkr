@@ -312,11 +312,13 @@ class CameraStreamWorker:
                 vision_thread.join(timeout=15.0)
 
             # False Alarm Suppression:
-            # If AI Vision analyzed the snapshot and explicitly confirmed that no people or dynamic activity are present
-            # and threat level is Safe, suppress sending a false positive alert to Telegram/Discord and remove from DB.
+            # 1. Explicit zero-activity / empty-scene confirmations from AI Vision
+            # 2. Parked-car-only descriptions with no people, animals, or motion
             desc_lower = (evt.ai_description or "").lower()
             false_alarm_keywords = [
                 "no people are visible", "no people or dynamic activity",
+                "no people or vehicles in motion", "no activity or movement",
+                "no movement visible", "no activity visible", "appears to be undisturbed",
                 "remains empty", "garden is empty", "empty garden",
                 "empty with no people", "no dynamic activity", "no activity present",
                 "vacant", "blissfully vacant", "delightfully empty", "completely empty",
@@ -325,9 +327,24 @@ class CameraStreamWorker:
                 "scene is empty", "driveway is empty", "area is empty", "quiet with no activity",
                 "no visible activity", "no visible movement", "no signs of activity", "no movement in the scene"
             ]
-            is_confirmed_false_alarm = (evt.threat_level == "Safe") and any(k in desc_lower for k in false_alarm_keywords)
+            dynamic_subject_keywords = [
+                "person", "people", "man", "woman", "child", "courier", "driver", "pedestrian",
+                "walking", "running", "standing", "approaching", "leaving", "carrying", "opening",
+                "dog", "cat", "animal", "pet", "fox", "bird",
+                "in motion", "moving", "driving", "arriving", "departing", "pulling in", "backing out", "reversing"
+            ]
+            is_parked_car_only = (
+                (evt.threat_level == "Safe")
+                and ("parked" in desc_lower)
+                and any(v in desc_lower for v in ("car", "suv", "van", "vehicle", "truck"))
+                and not any(d in desc_lower for d in dynamic_subject_keywords)
+            )
+            is_confirmed_false_alarm = (
+                (evt.threat_level == "Safe") and any(k in desc_lower for k in false_alarm_keywords)
+            ) or is_parked_car_only
             if is_confirmed_false_alarm:
-                print(f"False alert suppressed for {evt.camera_name}: AI Vision confirmed no dynamic activity or persons.")
+                reason_tag = "parked-car-only" if is_parked_car_only else "no dynamic activity"
+                print(f"False alert suppressed for {evt.camera_name}: AI Vision confirmed {reason_tag}.")
                 try:
                     from app.storage import delete_event_from_db
                     delete_event_from_db(evt.id)
