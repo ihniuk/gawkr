@@ -62,9 +62,12 @@ export default function CameraGrid({
   // Determine grid template columns based on layout choice and mobile screen
   let gridStyle = {
     display: 'grid',
-    gap: isMobile ? '12px' : '16px',
-    padding: isMobile ? '10px 8px' : '16px',
-    width: '100%'
+    gap: isMobile ? '10px' : '12px',
+    padding: isMobile ? '10px 8px' : '12px 16px',
+    width: '100%',
+    alignContent: 'start',
+    alignItems: 'start',
+    alignSelf: 'start'
   };
 
   if (isMobile || layout === '1x1') {

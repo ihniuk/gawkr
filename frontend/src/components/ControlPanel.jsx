@@ -1116,11 +1116,10 @@ export default function ControlPanel({
         background: 'rgba(8, 12, 22, 0.65)',
         border: '1px solid rgba(255, 255, 255, 0.1)',
         borderRadius: '12px',
-        padding: '3px',
-        gap: '3px',
+        padding: '4px',
+        gap: '4px',
         marginBottom: '20px',
-        width: '100%',
-        maxWidth: '960px'
+        width: '100%'
       }}>
         <button
           className="btn-glass"
