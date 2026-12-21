@@ -55,6 +55,9 @@ export default function CameraTile({
   };
 
   const handleStreamError = () => {
+    if (imgRef.current) {
+      imgRef.current.src = '';
+    }
     setStreamError(true);
     if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
     retryTimeoutRef.current = setTimeout(refreshStreamTicket, 2000);
@@ -62,8 +65,8 @@ export default function CameraTile({
 
   useEffect(() => {
     refreshStreamTicket();
-    const timer = setInterval(refreshStreamTicket, 240000);
-    return () => clearInterval(timer);
+    // Stream tickets are valid for 7 days; only re-fetch on mount or stream error
+    // so we never churn Chrome's 6-connection HTTP/1.1 pool with duplicate MJPEG sockets.
   }, [camera.id]);
 
   const handleContextMenu = (e) => {

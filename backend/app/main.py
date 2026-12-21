@@ -523,7 +523,7 @@ async def get_camera_timelapse_status(camera_id: str, user: dict = Depends(get_c
 # ----------------- VIDEO STREAMING & SNAPSHOTS -----------------
 
 @app.get("/api/cameras/{camera_id}/stream")
-async def get_camera_stream(camera_id: str, ticket: str = Query(...)):
+async def get_camera_stream(camera_id: str, request: Request, ticket: str = Query(...)):
     """
     High-speed, low-latency multipart/x-mixed-replace JPEG video stream.
     Protected by signed stream tickets against unauthorized viewing.
@@ -541,6 +541,8 @@ async def get_camera_stream(camera_id: str, ticket: str = Query(...)):
     async def frame_generator():
         last_frame_ref = None
         while True:
+            if await request.is_disconnected():
+                break
             jpeg = worker.get_latest_jpeg()
             if jpeg is not None and jpeg is not last_frame_ref:
                 last_frame_ref = jpeg
@@ -548,13 +550,18 @@ async def get_camera_stream(camera_id: str, ticket: str = Query(...)):
                     b"--frame\r\n"
                     b"Content-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
                 )
-                await asyncio.sleep(0.010)
+                await asyncio.sleep(0.015)
             else:
-                await asyncio.sleep(0.008)
+                await asyncio.sleep(0.015)
 
     return StreamingResponse(
         frame_generator(),
-        media_type="multipart/x-mixed-replace; boundary=frame"
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "X-Accel-Buffering": "no"
+        }
     )
 
 @app.get("/api/cameras/{camera_id}/snapshot")
